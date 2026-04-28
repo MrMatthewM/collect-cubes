@@ -155,15 +155,13 @@ export default class GameScene extends Phaser.Scene {
         friction: 0.7,
         restitution: 0.05,
         density: 0.003,
-        inertia: Infinity,    // no rotation — prevents corner overlap illusion
-        inverseInertia: 0,
       });
       this.matter.world.add(body);
 
       const color = cube.color ?? 0xff6b6b;
       const gfx = this.add.graphics();
       this._drawCube(gfx, 0, 0, color);
-      this.cubeMap.set(body.id, { body, gfx });
+      this.cubeMap.set(body.id, { body, gfx, color });
     });
 
     this.totalCubes = positions.length;
@@ -184,16 +182,45 @@ export default class GameScene extends Phaser.Scene {
     if (!entry) return;
 
     this.matter.world.remove(cubeBody);
-    entry.gfx.destroy();
     this.cubeMap.delete(cubeBody.id);
+
+    this._startDrainSwirl(entry.gfx, entry.body.position.x, entry.body.position.y);
 
     this.collectedCount++;
     this._updateCounter();
 
     if (this.collectedCount >= this.totalCubes && !this.levelComplete) {
       this.levelComplete = true;
-      this.time.delayedCall(400, () => this._showLevelComplete());
+      this.time.delayedCall(800, () => this._showLevelComplete());
     }
+  }
+
+  _startDrainSwirl(gfx, startX, startY) {
+    const dx = startX - this.drainX;
+    const dy = startY - this.drainY;
+    const state = {
+      radius: Math.sqrt(dx * dx + dy * dy),
+      angle: Math.atan2(dy, dx),
+      scale: 1,
+    };
+
+    this.tweens.add({
+      targets: state,
+      radius: 0,
+      angle: state.angle + Math.PI * 5, // ~2.5 full rotations
+      scale: 0,
+      duration: 550,
+      ease: 'Quad.easeIn',
+      onUpdate: () => {
+        gfx.setPosition(
+          this.drainX + Math.cos(state.angle) * state.radius,
+          this.drainY + Math.sin(state.angle) * state.radius
+        );
+        gfx.setScale(state.scale);
+        gfx.setRotation(state.angle + Math.PI / 2);
+      },
+      onComplete: () => gfx.destroy(),
+    });
   }
 
   // ─── Scoop ────────────────────────────────────────────────────────────────
@@ -275,14 +302,32 @@ export default class GameScene extends Phaser.Scene {
     // Drop shadow
     gfx.fillStyle(0x000000, 0.3);
     gfx.fillRect(-sw / 2 + 2, -sh / 2 + 2, sw, t);
-    gfx.fillRect(-sw / 2 + 2, -sh / 2 + 2, t, sh);
-    gfx.fillRect(sw / 2 - t + 2, -sh / 2 + 2, t, sh);
+    gfx.fillTriangle(
+      -sw / 2 + 2,     -sh / 2 + 2,
+      -sw / 2 + t + 2, -sh / 2 + 2,
+      -sw / 2 + 2,      sh / 2 + 2
+    );
+    gfx.fillTriangle(
+      sw / 2 - t + 2, -sh / 2 + 2,
+      sw / 2 + 2,     -sh / 2 + 2,
+      sw / 2 + 2,      sh / 2 + 2
+    );
 
     // Body
     gfx.fillStyle(0x4ecdc4, 1);
     gfx.fillRect(-sw / 2, -sh / 2, sw, t);       // back
-    gfx.fillRect(-sw / 2, -sh / 2, t, sh);        // left
-    gfx.fillRect(sw / 2 - t, -sh / 2, t, sh);     // right
+    // Left arm: tapers from full thickness at back to a point at the front
+    gfx.fillTriangle(
+      -sw / 2,     -sh / 2,
+      -sw / 2 + t, -sh / 2,
+      -sw / 2,      sh / 2
+    );
+    // Right arm: tapers from full thickness at back to a point at the front
+    gfx.fillTriangle(
+      sw / 2 - t, -sh / 2,
+      sw / 2,     -sh / 2,
+      sw / 2,      sh / 2
+    );
 
     // Inner highlight
     gfx.fillStyle(0xffffff, 0.2);
