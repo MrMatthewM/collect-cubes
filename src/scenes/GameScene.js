@@ -419,7 +419,9 @@ export default class GameScene extends Phaser.Scene {
 
     const { Body, Engine } = Phaser.Physics.Matter.Matter;
 
-    // ── Rotation ──
+    const dt = Math.min(delta, 50);
+
+    // ── Rotation: frame-rate-independent exponential smoothing ──
     const vx = this.targetX - this.lastTargetX;
     const vy = this.targetY - this.lastTargetY;
     if (vx * vx + vy * vy > 4) {
@@ -429,7 +431,9 @@ export default class GameScene extends Phaser.Scene {
     this.lastTargetY = this.targetY;
 
     const angleDiff = Phaser.Math.Angle.Wrap(this.targetScoopAngle - this.currentScoopAngle);
-    this.currentScoopAngle += angleDiff * 0.06;
+    // pow(base, dt/16.6) keeps the feel identical at any frame rate
+    const angleAlpha = 1 - Math.pow(0.88, dt / 16.6);
+    this.currentScoopAngle += angleDiff * angleAlpha;
     Body.setAngle(this.scoopBody, this.currentScoopAngle);
 
     // ── Position: clamp then set velocity ──
@@ -439,16 +443,23 @@ export default class GameScene extends Phaser.Scene {
 
     const dx = tx - this.scoopBody.position.x;
     const dy = ty - this.scoopBody.position.y;
-    const MAX_STEP = 8;
+    // Express max speed as px/s so it scales with frame rate automatically
+    const maxStep = 480 * dt / 1000; // 480 px/s
     const dist = Math.sqrt(dx * dx + dy * dy);
-    const scale = dist > MAX_STEP ? MAX_STEP / dist : 1;
-    // Engine scales each substep by subDelta/16.6ms, so 3 substeps × ⅓ delta
-    // = 1 full frame of movement. Do NOT divide velocity here.
-    const SUBSTEPS = 4;
-    Body.setVelocity(this.scoopBody, { x: dx * scale, y: dy * scale });
+    const scale = dist > maxStep ? maxStep / dist : 1;
+    const step = { x: dx * scale, y: dy * scale };
 
-    // ── Sub-step physics: 3× per frame so cube-cube tunneling is caught ──
-    const subDelta = Math.min(delta, 50) / SUBSTEPS;
+    // Matter velocity is px per 16.6 ms. With N substeps each of subDelta ms,
+    // total movement = velocity × (N × subDelta / 16.6) = velocity × (dt / 16.6).
+    // Dividing by (dt / 16.6) makes movement == step regardless of frame rate,
+    // eliminating the 2× overshoot at 30 fps that causes vibration on mobile.
+    const SUBSTEPS = 3;
+    Body.setVelocity(this.scoopBody, {
+      x: step.x / (dt / 16.6),
+      y: step.y / (dt / 16.6),
+    });
+
+    const subDelta = dt / SUBSTEPS;
     for (let i = 0; i < SUBSTEPS; i++) {
       Engine.update(this.matter.world.engine, subDelta);
     }
@@ -459,6 +470,7 @@ export default class GameScene extends Phaser.Scene {
 
     this.cubeMap.forEach(({ body, gfx }) => {
       gfx.setPosition(body.position.x, body.position.y);
+      gfx.setRotation(body.angle);
     });
   }
 }
